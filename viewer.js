@@ -201,8 +201,16 @@ async function exportPdf() {
     const H = src.height;
     const contentW = A4.w - 2 * MARGIN_PT;
     const contentH = A4.h - 2 * MARGIN_PT;
-    const scale = contentW / W;                       // pontos por pixel
-    const sliceIdeal = Math.floor(contentH / scale);  // pixels por página
+    let scale = contentW / W;                         // pontos por pixel
+    let sliceIdeal = Math.floor(contentH / scale);    // pixels por página
+    // Evita a "página-fantasma": se sobraria só uma faixa fina (até 8% de uma página)
+    // no fim, reduz levemente a escala para tudo caber nas páginas anteriores.
+    const fullPages = Math.floor(H / sliceIdeal);
+    const leftover = H - fullPages * sliceIdeal;
+    if (fullPages >= 1 && leftover > 0 && leftover <= sliceIdeal * 0.08) {
+      sliceIdeal = Math.ceil(H / fullPages);
+      scale = contentH / sliceIdeal;
+    }
     const srcCtx = src.getContext('2d', { willReadFrequently: false });
 
     const slice = document.createElement('canvas');
