@@ -85,7 +85,8 @@ async function stitch(record) {
     const canvas = ui.canvas;
     canvas.width = W;
     canvas.height = H;
-    const ctx = canvas.getContext('2d', { alpha: false });
+    // willReadFrequently: o exportador de PDF lê pixels várias vezes (getImageData).
+    const ctx = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, W, H);
     ctx.imageSmoothingQuality = 'high';
@@ -211,7 +212,7 @@ async function exportPdf() {
       sliceIdeal = Math.ceil(H / fullPages);
       scale = contentH / sliceIdeal;
     }
-    const srcCtx = src.getContext('2d', { willReadFrequently: false });
+    const srcCtx = src.getContext('2d'); // reaproveita o contexto criado em stitch()
 
     const slice = document.createElement('canvas');
     const sctx = slice.getContext('2d', { alpha: false });
