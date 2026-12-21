@@ -1,6 +1,7 @@
 // Captura Completa Local — visualizador.
 // Lê os quadros do IndexedDB, monta a imagem completa em um <canvas> e oferece
-// duas ações: PNG (copiar / baixar) e PDF multipáginas (download automático).
+// três ações: PNG (copiar / baixar), PDF multipáginas (download automático) e
+// Markdown do texto da página (copiar / baixar .md).
 
 import { getCapture } from './lib/db.js';
 import { buildFilename } from './lib/filename.js';
@@ -30,12 +31,18 @@ const ui = {
   btnCopy: $('btn-copy'),
   btnDownloadPng: $('btn-download-png'),
   btnPdf: $('btn-pdf'),
+  btnMd: $('btn-md'),
+  mdPanel: $('md-panel'),
+  btnCopyMd: $('btn-copy-md'),
+  btnDownloadMd: $('btn-download-md'),
+  mdInfo: $('md-info'),
   toast: $('toast'),
 };
 
 const state = {
   meta: null,
   pngBlobPromise: null,
+  markdown: null,
 };
 
 // ---------- feedback ----------
@@ -256,30 +263,76 @@ async function exportPdf() {
   }
 }
 
-// ---------- interação ----------
+// ---------- Markdown ----------
 
-function togglePngPanel(force) {
-  const open = force ?? ui.pngPanel.hidden;
-  ui.pngPanel.hidden = !open;
-  ui.btnPng.setAttribute('aria-expanded', String(open));
-  if (open) {
-    getPngBlob().catch(() => {}); // pré-gera o PNG em segundo plano
-    ui.btnCopy.focus();
+/** Estimativa grosseira: ~4 caracteres por token em textos latinos. */
+function estimateTokens(text) {
+  return Math.max(1, Math.round(text.length / 4));
+}
+
+function formatTokens(n) {
+  return n >= 1000 ? `${(n / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil` : String(n);
+}
+
+async function copyMarkdown() {
+  try {
+    await navigator.clipboard.writeText(state.markdown);
+    toast(`Markdown copiado (≈ ${formatTokens(estimateTokens(state.markdown))} tokens).`, 'ok');
+  } catch (err) {
+    const hint = /Document is not focused/i.test(String(err?.message)) ? ' Clique na página e tente de novo.' : '';
+    toast(`Não foi possível copiar: ${err?.message || err}.${hint}`, 'err', 5000);
   }
 }
 
+async function downloadMarkdown() {
+  const name = buildFilename(state.meta, 'md');
+  try {
+    await downloadBlob(new Blob([state.markdown], { type: 'text/markdown;charset=utf-8' }), name);
+    toast(`Markdown salvo em Downloads: ${name}`, 'ok', 4500);
+  } catch (err) {
+    toast(`Falha ao baixar Markdown: ${err?.message || err}`, 'err', 5000);
+  }
+}
+
+// ---------- interação ----------
+
+const panels = {
+  png: { btn: ui.btnPng, panel: ui.pngPanel, scope: '.action--png', first: ui.btnCopy },
+  md: { btn: ui.btnMd, panel: ui.mdPanel, scope: '.action--md', first: ui.btnCopyMd },
+};
+
+function togglePanel(name, force) {
+  const p = panels[name];
+  const open = force ?? p.panel.hidden;
+  if (open) for (const other of Object.keys(panels)) if (other !== name) togglePanel(other, false);
+  p.panel.hidden = !open;
+  p.btn.setAttribute('aria-expanded', String(open));
+  if (open) {
+    if (name === 'png') getPngBlob().catch(() => {}); // pré-gera o PNG em segundo plano
+    p.first.focus();
+  }
+}
+
+const closePanels = () => { togglePanel('png', false); togglePanel('md', false); };
+
 function wireUi() {
-  ui.btnPng.addEventListener('click', () => togglePngPanel());
+  ui.btnPng.addEventListener('click', () => togglePanel('png'));
   ui.btnCopy.addEventListener('click', () => { copyPng(); });
-  ui.btnDownloadPng.addEventListener('click', () => { togglePngPanel(false); downloadPng(); });
-  ui.btnPdf.addEventListener('click', () => { togglePngPanel(false); exportPdf(); });
+  ui.btnDownloadPng.addEventListener('click', () => { closePanels(); downloadPng(); });
+  ui.btnPdf.addEventListener('click', () => { closePanels(); exportPdf(); });
+  ui.btnMd.addEventListener('click', () => togglePanel('md'));
+  ui.btnCopyMd.addEventListener('click', () => { closePanels(); copyMarkdown(); });
+  ui.btnDownloadMd.addEventListener('click', () => { closePanels(); downloadMarkdown(); });
 
   document.addEventListener('click', (e) => {
-    if (!ui.pngPanel.hidden && !e.target.closest('.action--png')) togglePngPanel(false);
+    for (const [name, p] of Object.entries(panels)) {
+      if (!p.panel.hidden && !e.target.closest(p.scope)) togglePanel(name, false);
+    }
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !ui.pngPanel.hidden) { togglePngPanel(false); ui.btnPng.focus(); return; }
+    const open = Object.entries(panels).find(([, p]) => !p.panel.hidden);
+    if (e.key === 'Escape' && open) { togglePanel(open[0], false); open[1].btn.focus(); return; }
     const isCopy = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c';
     if (isCopy && !ui.btnPng.disabled && !String(window.getSelection())) {
       e.preventDefault();
@@ -331,6 +384,14 @@ async function main() {
     ui.preview.hidden = false;
     ui.btnPng.disabled = false;
     ui.btnPdf.disabled = false;
+    if (record.markdown) {
+      state.markdown = record.markdown;
+      ui.btnMd.disabled = false;
+      const lines = record.markdown.split('\n').length;
+      ui.mdInfo.textContent = `${lines.toLocaleString('pt-BR')} linhas · ≈ ${formatTokens(estimateTokens(record.markdown))} tokens`;
+    } else {
+      ui.btnMd.title = 'Markdown indisponível para esta captura (página sem acesso a scripts ou captura antiga).';
+    }
   } catch (err) {
     showError(`Falha ao montar a imagem: ${err?.message || err}`);
   }

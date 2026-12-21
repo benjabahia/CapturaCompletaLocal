@@ -1,6 +1,7 @@
 // Captura Completa Local — script injetado sob demanda (chrome.scripting, só após clique).
 // Roda no "isolated world" da extensão: compartilha o DOM, não as variáveis da página.
-// Não lê conteúdo da página além de medidas de layout, título e hostname.
+// Só lê medidas de layout, título e hostname. O texto para o Markdown é lido
+// à parte, por lib/markdown.js.
 (() => {
   if (globalThis.__CCL__) return; // já injetado nesta página
 

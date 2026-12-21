@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Captura Completa Local",
   "short_name": "Captura Local",
-  "version": "1.0.0",
-  "description": "Captura a página inteira e exporta em PNG ou PDF multipáginas. 100% local, sem telemetria.",
+  "version": "1.1.0",
+  "description": "Captura a página inteira e exporta em PNG, PDF multipáginas ou Markdown. 100% local, sem telemetria.",
   "minimum_chrome_version": "121",
   "permissions": ["activeTab", "scripting", "downloads", "storage"],
   "background": {

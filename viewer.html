@@ -31,6 +31,17 @@
         </div>
       </div>
       <button id="btn-pdf" class="btn btn--primary" type="button" disabled>PDF</button>
+      <div class="action action--md">
+        <button id="btn-md" class="btn btn--primary" type="button" aria-expanded="false" aria-controls="md-panel" disabled
+                title="Texto da página em Markdown, para colar em uma IA gastando menos tokens">
+          Markdown
+        </button>
+        <div id="md-panel" class="panel" role="group" aria-label="Opções de Markdown" hidden>
+          <button id="btn-copy-md" class="btn btn--ghost" type="button">Copiar Markdown</button>
+          <button id="btn-download-md" class="btn btn--ghost" type="button">Baixar .md</button>
+          <p id="md-info" class="panel__info"></p>
+        </div>
+      </div>
     </nav>
   </header>
 

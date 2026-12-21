@@ -41,6 +41,7 @@ PACKAGE_FILES = [
     "lib/db.js",
     "lib/filename.js",
     "lib/pdf.js",
+    "lib/markdown.js",
     *[f"icons/icon{s}.png" for s in ICON_SIZES],
 ]
 
