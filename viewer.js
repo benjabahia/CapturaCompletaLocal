@@ -294,6 +294,16 @@ async function downloadMarkdown() {
   }
 }
 
+/** Explica por que a captura não tem Markdown. */
+function markdownUnavailableReason(record) {
+  if (!('markdown' in record)) {
+    return 'Markdown indisponível: esta captura foi feita pela versão anterior da extensão. '
+      + 'Em chrome://extensions, clique no ícone de recarregar (seta) da Captura Completa Local e capture de novo.';
+  }
+  if (record.markdownError) return `Markdown indisponível: ${record.markdownError}`;
+  return 'Markdown indisponível para esta página (ela não aceita scripts de extensão).';
+}
+
 // ---------- interação ----------
 
 const panels = {
@@ -377,6 +387,7 @@ async function main() {
   try {
     const dims = await stitch(record);
     const warnings = [...(record.warnings || [])];
+    if (!record.markdown) warnings.push(markdownUnavailableReason(record));
     if (dims.downscaled) warnings.push('A página é maior que o limite de um canvas do Chrome; a imagem foi reduzida proporcionalmente.');
     showWarnings(warnings);
     ui.meta.textContent = formatMeta(record.meta, dims, record);
@@ -390,7 +401,7 @@ async function main() {
       const lines = record.markdown.split('\n').length;
       ui.mdInfo.textContent = `${lines.toLocaleString('pt-BR')} linhas · ≈ ${formatTokens(estimateTokens(record.markdown))} tokens`;
     } else {
-      ui.btnMd.title = 'Markdown indisponível para esta captura (página sem acesso a scripts ou captura antiga).';
+      ui.btnMd.title = markdownUnavailableReason(record);
     }
   } catch (err) {
     showError(`Falha ao montar a imagem: ${err?.message || err}`);

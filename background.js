@@ -105,6 +105,8 @@ async function visibleOnlyFallback(tab, reason) {
       },
       frames: [{ y: 0, blob }],
       warnings: [`Captura apenas da área visível: ${reason}`],
+      markdown: null,
+      markdownError: 'esta página não aceita scripts de extensão, então o texto não pôde ser lido.',
     };
     bmp.close();
     await putCapture(record);
@@ -137,10 +139,11 @@ async function extractMarkdown(tabId) {
   try {
     await chrome.scripting.executeScript({ target: { tabId }, files: ['lib/markdown.js'] });
     const res = await exec(tabId, () => globalThis.__CCL_MD__.toMarkdown());
-    return res?.markdown || null;
+    if (!res?.markdown) return { markdown: null, markdownError: 'o conversor não devolveu texto.' };
+    return { markdown: res.markdown, markdownError: null };
   } catch (err) {
     console.warn('[Captura Completa Local] Markdown indisponível:', err);
-    return null;
+    return { markdown: null, markdownError: String(err?.message || err) };
   }
 }
 
@@ -183,7 +186,7 @@ async function fullPageCapture(tab) {
   }
 
   // Depois do restore (elementos fixed visíveis de novo e lazy-load já carregado pela rolagem).
-  const markdown = await extractMarkdown(tabId);
+  const { markdown, markdownError } = await extractMarkdown(tabId);
 
   const last = frames[frames.length - 1];
   const capturedHeight = Math.min(fullHeight, last.y + viewportHeight);
@@ -200,6 +203,7 @@ async function fullPageCapture(tab) {
     frames,
     warnings,
     markdown,
+    markdownError,
   };
   await putCapture(record);
   return record.id;
