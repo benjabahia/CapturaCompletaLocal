@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Captura Completa Local",
+  "short_name": "Captura Local",
+  "version": "1.0.0",
+  "description": "Captura a página inteira e exporta em PNG ou PDF multipáginas. 100% local, sem telemetria.",
+  "minimum_chrome_version": "121",
+  "permissions": ["activeTab", "scripting", "downloads", "storage"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Capturar página inteira",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' data: blob:; img-src 'self' data: blob:"
+  }
+}

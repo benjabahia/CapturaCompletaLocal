@@ -1,0 +1,330 @@
+// Captura Completa Local — visualizador.
+// Lê os quadros do IndexedDB, monta a imagem completa em um <canvas> e oferece
+// duas ações: PNG (copiar / baixar) e PDF multipáginas (download automático).
+
+import { getCapture } from './lib/db.js';
+import { buildFilename } from './lib/filename.js';
+import { buildPdf } from './lib/pdf.js';
+
+// Limites seguros de <canvas> no Chrome (dimensão e área).
+const MAX_CANVAS_DIM = 32000;
+const MAX_CANVAS_AREA = 250_000_000;
+
+// PDF: A4 retrato, margens de 10 mm.
+const A4 = { w: 595.28, h: 841.89 };
+const MARGIN_PT = 28.35;
+const JPEG_QUALITY = 0.92;
+
+const $ = (id) => document.getElementById(id);
+const ui = {
+  title: $('page-title'),
+  meta: $('page-meta'),
+  warnings: $('warnings'),
+  loading: $('loading'),
+  error: $('error'),
+  errorText: $('error-text'),
+  preview: $('preview'),
+  canvas: $('canvas'),
+  btnPng: $('btn-png'),
+  pngPanel: $('png-panel'),
+  btnCopy: $('btn-copy'),
+  btnDownloadPng: $('btn-download-png'),
+  btnPdf: $('btn-pdf'),
+  toast: $('toast'),
+};
+
+const state = {
+  meta: null,
+  pngBlobPromise: null,
+};
+
+// ---------- feedback ----------
+
+let toastTimer;
+function toast(message, kind = 'info', ms = 3200) {
+  ui.toast.textContent = message;
+  ui.toast.className = `toast${kind === 'ok' ? ' toast--ok' : kind === 'err' ? ' toast--err' : ''}`;
+  ui.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { ui.toast.hidden = true; }, ms);
+}
+
+function showError(message) {
+  ui.loading.hidden = true;
+  ui.preview.hidden = true;
+  ui.error.hidden = false;
+  ui.errorText.textContent = message;
+  ui.title.textContent = 'Captura indisponível';
+}
+
+function showWarnings(list) {
+  if (!list?.length) return;
+  ui.warnings.replaceChildren(...list.map((w) => {
+    const p = document.createElement('p');
+    p.textContent = w;
+    return p;
+  }));
+  ui.warnings.hidden = false;
+}
+
+// ---------- montagem ----------
+
+async function stitch(record) {
+  const { meta, frames } = record;
+  const bitmaps = await Promise.all(frames.map((f) => createImageBitmap(f.blob)));
+  try {
+    const first = bitmaps[0];
+    const pxPerCss = first.width / meta.viewportWidth; // inclui DPR e zoom da aba
+    const fullW = first.width;
+    const fullH = Math.max(first.height, Math.round(meta.fullHeight * pxPerCss));
+
+    const k = Math.min(1, MAX_CANVAS_DIM / fullW, MAX_CANVAS_DIM / fullH, Math.sqrt(MAX_CANVAS_AREA / (fullW * fullH)));
+    const W = Math.floor(fullW * k);
+    const H = Math.floor(fullH * k);
+
+    const canvas = ui.canvas;
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+    ctx.imageSmoothingQuality = 'high';
+
+    frames.forEach((f, i) => {
+      const bmp = bitmaps[i];
+      const dy = Math.round(f.y * pxPerCss * k);
+      ctx.drawImage(bmp, 0, dy, Math.round(bmp.width * k), Math.round(bmp.height * k));
+    });
+
+    return { W, H, downscaled: k < 1, pxPerCss };
+  } finally {
+    bitmaps.forEach((b) => b.close());
+  }
+}
+
+// ---------- PNG ----------
+
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Falha ao codificar a imagem.'))), type, quality);
+  });
+}
+
+function getPngBlob() {
+  if (!state.pngBlobPromise) {
+    state.pngBlobPromise = canvasToBlob(ui.canvas, 'image/png').catch((err) => {
+      state.pngBlobPromise = null;
+      throw err;
+    });
+  }
+  return state.pngBlobPromise;
+}
+
+async function copyPng() {
+  try {
+    if (!('ClipboardItem' in window) || !navigator.clipboard?.write) {
+      throw new Error('API de área de transferência indisponível neste navegador.');
+    }
+    // A Promise dentro do ClipboardItem preserva o "gesto do usuário" enquanto o PNG é gerado.
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': getPngBlob() })]);
+    toast('PNG copiado para a área de transferência.', 'ok');
+  } catch (err) {
+    const hint = /Document is not focused/i.test(String(err?.message)) ? ' Clique na página e tente de novo.' : '';
+    toast(`Não foi possível copiar: ${err?.message || err}.${hint}`, 'err', 5000);
+  }
+}
+
+async function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const id = await chrome.downloads.download({ url, filename, saveAs: false, conflictAction: 'uniquify' });
+    // Libera o blob quando o download terminar (ou após 2 minutos, por segurança).
+    const release = () => { URL.revokeObjectURL(url); chrome.downloads.onChanged.removeListener(onChanged); };
+    const onChanged = (delta) => {
+      if (delta.id === id && delta.state && delta.state.current !== 'in_progress') release();
+    };
+    chrome.downloads.onChanged.addListener(onChanged);
+    setTimeout(release, 120000);
+    return id;
+  } catch (err) {
+    URL.revokeObjectURL(url);
+    throw err;
+  }
+}
+
+async function downloadPng() {
+  const name = buildFilename(state.meta, 'png');
+  try {
+    toast('Preparando PNG…', 'info', 10000);
+    await downloadBlob(await getPngBlob(), name);
+    toast(`PNG salvo em Downloads: ${name}`, 'ok', 4500);
+  } catch (err) {
+    toast(`Falha ao baixar PNG: ${err?.message || err}`, 'err', 5000);
+  }
+}
+
+// ---------- PDF ----------
+
+/** Procura, perto do fim da fatia, uma linha "lisa" (fundo uniforme) para não cortar texto. */
+function findCleanBreak(ctx, width, start, idealEnd, searchPx) {
+  const from = Math.max(start + 1, idealEnd - searchPx);
+  const h = idealEnd - from;
+  if (h <= 0) return idealEnd;
+  const step = Math.max(1, Math.floor(width / 400)); // amostra ~400 pixels por linha
+  const data = ctx.getImageData(0, from, width, h).data;
+  for (let row = h - 1; row >= 0; row--) {
+    const base = row * width * 4;
+    const r0 = data[base], g0 = data[base + 1], b0 = data[base + 2];
+    let uniform = true;
+    for (let x = step; x < width; x += step) {
+      const i = base + x * 4;
+      if (Math.abs(data[i] - r0) + Math.abs(data[i + 1] - g0) + Math.abs(data[i + 2] - b0) > 24) {
+        uniform = false;
+        break;
+      }
+    }
+    if (uniform) return from + row + 1;
+  }
+  return idealEnd;
+}
+
+async function exportPdf() {
+  const btn = ui.btnPdf;
+  if (btn.classList.contains('is-busy')) return;
+  btn.classList.add('is-busy');
+  btn.disabled = true;
+  const label = btn.textContent;
+
+  try {
+    const src = ui.canvas;
+    const W = src.width;
+    const H = src.height;
+    const contentW = A4.w - 2 * MARGIN_PT;
+    const contentH = A4.h - 2 * MARGIN_PT;
+    const scale = contentW / W;                       // pontos por pixel
+    const sliceIdeal = Math.floor(contentH / scale);  // pixels por página
+    const srcCtx = src.getContext('2d', { willReadFrequently: false });
+
+    const slice = document.createElement('canvas');
+    const sctx = slice.getContext('2d', { alpha: false });
+
+    const pages = [];
+    let y = 0;
+    while (y < H) {
+      let end = Math.min(H, y + sliceIdeal);
+      if (end < H) end = findCleanBreak(srcCtx, W, y, end, Math.floor(sliceIdeal * 0.12));
+      const h = end - y;
+
+      slice.width = W;
+      slice.height = h;
+      sctx.fillStyle = '#ffffff';
+      sctx.fillRect(0, 0, W, h);
+      sctx.drawImage(src, 0, y, W, h, 0, 0, W, h);
+
+      const jpegBlob = await canvasToBlob(slice, 'image/jpeg', JPEG_QUALITY);
+      pages.push({ jpeg: new Uint8Array(await jpegBlob.arrayBuffer()), width: W, height: h });
+
+      y = end;
+      btn.textContent = `PDF ${Math.round((y / H) * 100)}%`;
+    }
+
+    const pdf = buildPdf(pages, {
+      pageWidthPt: A4.w,
+      pageHeightPt: A4.h,
+      marginPt: MARGIN_PT,
+      scale,
+      title: state.meta.title || state.meta.hostname || 'Captura',
+    });
+    const name = buildFilename(state.meta, 'pdf');
+    await downloadBlob(pdf, name);
+    toast(`PDF com ${pages.length} página${pages.length > 1 ? 's' : ''} salvo em Downloads: ${name}`, 'ok', 5000);
+  } catch (err) {
+    toast(`Falha ao gerar PDF: ${err?.message || err}`, 'err', 6000);
+  } finally {
+    btn.textContent = label;
+    btn.disabled = false;
+    btn.classList.remove('is-busy');
+  }
+}
+
+// ---------- interação ----------
+
+function togglePngPanel(force) {
+  const open = force ?? ui.pngPanel.hidden;
+  ui.pngPanel.hidden = !open;
+  ui.btnPng.setAttribute('aria-expanded', String(open));
+  if (open) {
+    getPngBlob().catch(() => {}); // pré-gera o PNG em segundo plano
+    ui.btnCopy.focus();
+  }
+}
+
+function wireUi() {
+  ui.btnPng.addEventListener('click', () => togglePngPanel());
+  ui.btnCopy.addEventListener('click', () => { copyPng(); });
+  ui.btnDownloadPng.addEventListener('click', () => { togglePngPanel(false); downloadPng(); });
+  ui.btnPdf.addEventListener('click', () => { togglePngPanel(false); exportPdf(); });
+
+  document.addEventListener('click', (e) => {
+    if (!ui.pngPanel.hidden && !e.target.closest('.action--png')) togglePngPanel(false);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !ui.pngPanel.hidden) { togglePngPanel(false); ui.btnPng.focus(); return; }
+    const isCopy = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c';
+    if (isCopy && !ui.btnPng.disabled && !String(window.getSelection())) {
+      e.preventDefault();
+      copyPng();
+    }
+  });
+}
+
+// ---------- início ----------
+
+function formatMeta(meta, dims, record) {
+  const parts = [];
+  if (meta.hostname) parts.push(meta.hostname);
+  parts.push(`${dims.W.toLocaleString('pt-BR')} × ${dims.H.toLocaleString('pt-BR')} px`);
+  parts.push(`${record.frames.length} tela${record.frames.length > 1 ? 's' : ''}`);
+  parts.push(new Date(record.createdAt).toLocaleString('pt-BR'));
+  return parts.join(' · ');
+}
+
+async function main() {
+  wireUi();
+  const id = new URLSearchParams(location.search).get('id');
+  if (!id) return showError('Nenhuma captura informada. Clique no ícone da extensão em uma página para capturar.');
+
+  let record;
+  try {
+    record = await getCapture(id);
+  } catch (err) {
+    return showError(`Erro ao ler a captura local: ${err?.message || err}`);
+  }
+  if (!record) return showError('Esta captura não existe mais (capturas locais são apagadas após 30 minutos). Faça uma nova captura.');
+  if (record.status === 'error' || !record.frames?.length) {
+    return showError(record.error || 'A captura não gerou imagens.');
+  }
+
+  state.meta = record.meta;
+  const pageTitle = record.meta.title || record.meta.hostname || 'Captura';
+  ui.title.textContent = pageTitle;
+  ui.title.title = pageTitle;
+  document.title = `Captura — ${pageTitle}`;
+
+  try {
+    const dims = await stitch(record);
+    const warnings = [...(record.warnings || [])];
+    if (dims.downscaled) warnings.push('A página é maior que o limite de um canvas do Chrome; a imagem foi reduzida proporcionalmente.');
+    showWarnings(warnings);
+    ui.meta.textContent = formatMeta(record.meta, dims, record);
+    ui.loading.hidden = true;
+    ui.preview.hidden = false;
+    ui.btnPng.disabled = false;
+    ui.btnPdf.disabled = false;
+  } catch (err) {
+    showError(`Falha ao montar a imagem: ${err?.message || err}`);
+  }
+}
+
+main();

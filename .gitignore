@@ -1,0 +1,5 @@
+﻿# Captura Completa Local
+*.tmp
+*.log
+__pycache__/
+dist/

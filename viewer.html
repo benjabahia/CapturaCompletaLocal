@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Captura Completa Local</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="viewer.css">
+  <script type="module" src="viewer.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="bar__id">
+      <img class="bar__logo" src="icons/icon48.png" alt="" width="24" height="24">
+      <div class="bar__text">
+        <h1 id="page-title" class="bar__title">Preparando captura…</h1>
+        <p id="page-meta" class="bar__meta">&nbsp;</p>
+      </div>
+    </div>
+
+    <nav class="actions" aria-label="Exportar">
+      <div class="action action--png">
+        <button id="btn-png" class="btn btn--primary" type="button" aria-expanded="false" aria-controls="png-panel" disabled>
+          PNG
+        </button>
+        <div id="png-panel" class="panel" role="group" aria-label="Opções de PNG" hidden>
+          <button id="btn-copy" class="btn btn--ghost" type="button">
+            Copiar PNG <kbd>Ctrl</kbd><kbd>C</kbd>
+          </button>
+          <button id="btn-download-png" class="btn btn--ghost" type="button">Baixar PNG</button>
+        </div>
+      </div>
+      <button id="btn-pdf" class="btn btn--primary" type="button" disabled>PDF</button>
+    </nav>
+  </header>
+
+  <div id="warnings" class="notice" role="status" hidden></div>
+
+  <main class="stage">
+    <div id="loading" class="state">
+      <div class="spinner" aria-hidden="true"></div>
+      <p>Montando a imagem completa…</p>
+    </div>
+    <div id="error" class="state state--error" hidden>
+      <h2>Não foi possível capturar esta página</h2>
+      <p id="error-text"></p>
+    </div>
+    <figure id="preview" class="preview" hidden>
+      <canvas id="canvas" aria-label="Prévia da captura completa"></canvas>
+    </figure>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
